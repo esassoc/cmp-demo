@@ -144,7 +144,7 @@ h3 { font-size: var(--fs); }
 .query > * { flex-shrink: 0; }
 
 /* Messages, after the State alert banner */
-.toast { display: flex; align-items: flex-start; gap: 12px; margin: 0 16px 16px; padding: 12px; border-radius: var(--r-sm); background: var(--standout); color: var(--text-inverse); box-shadow: var(--shadow-popover); }
+.toast { position: fixed; z-index: 5; right: 24px; bottom: 24px; width: 420px; max-width: calc(100vw - 32px); display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--r-sm); background: var(--standout); color: var(--text-inverse); box-shadow: var(--shadow-popover); }
 .toast p { flex: 1; min-width: 0; }
 .toast p button { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; border-radius: 2px; }
 .toast .icon:hover { background: rgb(255 255 255 / .15); color: var(--text-inverse); }
@@ -271,9 +271,9 @@ dialog.small { width: 480px; }
   .workspace { grid-template-columns: 1fr 1fr; height: auto; }
   .panel { max-height: 620px; border-bottom: 1px solid var(--border); }
   .panel.results { grid-column: 1 / -1; height: 620px; }
-  .toast { position: fixed; z-index: 5; left: 16px; right: 16px; bottom: 16px; max-width: 480px; margin: 0 auto; }
 }
 @media (max-width: 720px) {
+  .toast { right: 16px; bottom: 16px; }
   .utility { flex-wrap: wrap; gap: 4px 16px; padding-block: 8px; }
   main { padding: 16px; }
   .workspace { grid-template-columns: 1fr; }

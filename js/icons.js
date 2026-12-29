@@ -52,7 +52,10 @@
  "sort": [
   "0 0 16 16",
   "<path d=\"M8 13V3M12 7L8 3L4 7\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke=\"currentColor\"/>"
- ]
+ ],
+ "alert-info": ["0 0 28 28", "<circle cx=\"14\" cy=\"14\" r=\"13.73\" fill=\"#006CE0\"/><path fill=\"#fff\" d=\"M13.97 8.08a1.99 1.99 0 1 0 0-3.98 1.99 1.99 0 0 0 0 3.98ZM13.97 9.65c-.97 0-1.75.78-1.75 1.75v10.51a1.75 1.75 0 0 0 3.5 0V11.4c0-.97-.78-1.75-1.75-1.75Z\"/>"],
+ "alert-warning": ["0 0 28 28", "<path fill=\"#FFC107\" d=\"M2.22 26.41h23.5c.3 0 .58-.07.85-.21.26-.13.47-.33.61-.6a1.8 1.8 0 0 0 .05-1.67L15.5 1.94a1.73 1.73 0 0 0-3 0L.71 23.93a1.8 1.8 0 0 0 .03 1.67c.14.27.35.47.6.6.26.14.54.21.85.21h.03Z\"/><path fill=\"#0a1e25\" d=\"M14 7.85c-.93 0-1.69.76-1.69 1.69v6.76a1.69 1.69 0 0 0 3.38 0V9.54c0-.93-.76-1.69-1.69-1.69ZM14 19.66a1.7 1.7 0 1 0 0 3.39 1.7 1.7 0 0 0 0-3.39Z\"/>"],
+ "alert-success": ["0 0 28 28", "<circle cx=\"14\" cy=\"14\" r=\"13.76\" fill=\"#1F7F35\"/><path fill=\"none\" stroke=\"#fff\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"m8.9 16.1 3.9 3.6 6.5-10.1\"/>"]
 };
   window.icon = (name, size) => { const [box, body] = ICONS[name]; return `<svg class="i${size || 16}" viewBox="${box}" aria-hidden="true" focusable="false">${body}</svg>`; };
 })();

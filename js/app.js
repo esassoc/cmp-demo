@@ -78,6 +78,7 @@
   function openPop(anchorKey, o) {
     if (justClosed.key === anchorKey && Date.now() - justClosed.at < 250) return null;
     closePop();
+    hideToast();
     const anchor = o.at || $(`[data-k="${CSS.escape(anchorKey)}"]`);
     if (!anchor) return null;
     const el = document.createElement('div');
@@ -134,32 +135,65 @@
   }
 
   const item = (o) => `<button type="button" role="${o.check === undefined ? 'menuitem' : o.radio ? 'menuitemradio' : 'menuitemcheckbox'}" tabindex="-1" data-do="${o.do}"${o.check === undefined ? '' : ` aria-checked="${!!o.check}"`}${o.off ? ' aria-disabled="true"' : ''}>${o.icon ? icon(o.icon) : ''}<span>${esc(o.label)}</span>${o.check ? icon('check', 14) : ''}</button>`;
-  function openMenu(key, label, heading, items, act, side) {
+  function openMenu(key, label, heading, items, act, side, o = {}) {
     openPop(key, {
-      role: 'menu', cls: 'menu', label, side,
-      html: (heading ? `<div class="menu-head" aria-hidden="true">${esc(heading)}</div>` : '') + items.map((x) => (x === '-' ? '<hr role="separator">' : item(x))).join(''),
+      role: 'menu', cls: 'menu ' + (o.cls || ''), label, side,
+      html: (heading ? `<div class="menu-head" aria-hidden="true">${esc(heading)}</div>` : '') + items.map((x) => (x === '-' ? '<hr role="separator">' : x.head ? `<div class="menu-head" role="presentation">${esc(x.head)}</div>` : item(x))).join(''),
       onOpen: (el) => el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-do]');
-        if (b && b.getAttribute('aria-disabled') !== 'true') act(b.dataset.do);
+        if (!b) return;
+        if (b.getAttribute('aria-disabled') !== 'true') act(b.dataset.do); else if (o.blocked) o.blocked(b.dataset.do);
       }),
     });
   }
 
+  /* ---------- Messages: stay until the next action, so nobody has to race a timer ---------- */
+  const listOf = (a) => (a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  let toastNow = null;
+  function hideToast() { toastNow = null; const el = $('#toast'); if (el) { el.hidden = true; el.innerHTML = ''; } }
+  function toast(kind, text, o = {}) {
+    const el = $('#toast');
+    if (!el) return;
+    toastNow = o;
+    el.innerHTML = `${icon('alert-' + kind, 24)}<p>${esc(text)}${o.undo ? ' <button type="button" data-undo>Undo</button>' : ''}</p><button type="button" class="icon" data-toast-close aria-label="Close message">${icon('close')}</button>`;
+    el.hidden = false;
+    say(text + (o.undo ? ' Undo is available.' : ''));
+  }
+  function undo() {
+    const { undo: before, back } = toastNow;
+    change(() => { S.q = before; }, 'Undone');
+    focusKey(back);
+  }
+  function closeToast() { const back = toastNow && toastNow.back; hideToast(); focusKey(back || 'run'); }
+  function refuse(box, f) {
+    toast('warning', `${BOXES[box]} can hold ${LIMIT[box]} ${box === 'values' ? 'values' : 'fields'}. Remove one to add ${f ? field[f].label : 'another'}.`, { back: f ? 'plus:' + f : 'add:' + box });
+  }
+
   /* ---------- Changing the query ---------- */
-  function change(fn, message) { fn(S.q); pruneJoins(); render(); if (message) say(message); }
+  function change(fn, message) { hideToast(); fn(S.q); pruneJoins(); render(); if (message) say(message); }
   function pruneJoins() { const ids = E.connections(S.q).map((c) => c.id); Object.keys(S.q.joins).forEach((k) => ids.includes(k) || delete S.q.joins[k]); }
   const full = (box) => box !== 'cols' && box !== 'filters' && S.q[box].length >= LIMIT[box];
   const inBox = (box, f) => S.q[box].some((x) => (x.f || x) === f);
   const chipKey = (box, i) => `chip:${box}:${i}`;
 
-  /* Returns the focus key of the placed field. */
-  function add(box, f, at) {
+  /* Returns the focus key of the placed field. `from` is the chip being dragged from another box. */
+  function add(box, f, at, from) {
     if (box === 'filters') { editFilter(f, S.q.filters.findIndex((x) => x.f === f), at); return null; }
-    const list = S.q[box];
-    const had = box === 'values' ? -1 : list.findIndex((x) => (x.f || x) === f);
-    if (had < 0 && full(box)) { say(`${BOXES[box]} is full`); return null; }
+    const list = S.q[box]; const label = field[f].label;
+    const had = list.findIndex((x) => (x.f || x) === f);
+    const agg = box === 'values' ? E.aggsFor(field[f]).find((a) => !list.some((v) => v.f === f && v.agg === a)) : null;
+    if (had >= 0 && (box === 'values' ? !agg : box === 'cols' || at === undefined)) {
+      toast('info', `${label} is already in ${BOXES[box]}.`, { back: chipKey(box, had) });
+      return chipKey(box, had);
+    }
+    if ((had < 0 || box === 'values') && full(box)) { refuse(box, f); return null; }
+    const before = clone(S.q);
+    const other = { rows: 'cols', cols: 'rows' }[box];
+    const moved = !from && other && inBox(other, f);
+    const out = box === 'cols' && list.length ? field[list[0].f].label : '';
     let i = at === undefined ? list.length : at;
     change((q) => {
+      if (from) q[from.box].splice(from.i, 1);
       if (box === 'rows') {
         q.cols = q.cols.filter((c) => c.f !== f);
         if (had >= 0) { q.rows.splice(had, 1); if (i > had) i--; }
@@ -167,13 +201,13 @@
       } else if (box === 'cols') {
         q.rows = q.rows.filter((r) => r !== f);
         q.cols = [{ f, dir: 'asc' }]; i = 0;
-      } else {
-        const aggs = E.aggsFor(field[f]);
-        const agg = aggs.find((a) => !q.values.some((v) => v.f === f && v.agg === a));
-        if (!agg) { i = q.values.findIndex((v) => v.f === f); return; }
-        q.values.splice(i, 0, { f, agg });
-      }
-    }, `${field[f].label} added to ${BOXES[box]}`);
+      } else q.values.splice(i, 0, { f, agg });
+    }, `${label} added to ${BOXES[box]}`);
+    if (moved || out) {
+      toast('info', moved
+        ? `${label} moved from ${BOXES[other]} to ${BOXES[box]}${out ? `, replacing ${out}` : ''}.`
+        : `${label} replaced ${out}. Columns can hold 1 field.`, { undo: before, back: out ? chipKey('cols', 0) : 'plus:' + f });
+    }
     return chipKey(box, i);
   }
   function remove(box, i) {
@@ -199,21 +233,27 @@
   /* ---------- Run and save ---------- */
   function run() {
     if (status() !== 'changed') return;
+    hideToast();
     S.timer = setTimeout(() => {
       const s = S;
       s.timer = 0;
+      const lastRow = (r) => r && r.q.rows[r.q.rows.length - 1];
+      const oldCols = (R && R.cols) || []; const oldRow = lastRow(s.res);
       s.res = E.run(s.q);
       s.ran = clone(s.q);
       s.lastRun = today();
-      s.search = '';
+      if (oldRow !== lastRow(s.res)) s.search = '';
       s.closed = new Set();
       const keys = E.columns(s.res).map((c) => c.key).concat('label');
+      const goneSort = !keys.includes(s.view.sort.key); const goneFilters = Object.keys(s.view.filters).filter((k) => !keys.includes(k));
+      const gone = [...new Set([...(goneSort ? [s.view.sort.key] : []), ...goneFilters])].map((k) => (oldCols.find((c) => c.key === k) || {}).name).filter(Boolean);
       if (!keys.includes(s.view.sort.key)) s.view.sort = clone(VIEW.sort);
       Object.keys(s.view.filters).forEach((k) => keys.includes(k) || delete s.view.filters[k]);
       const kept = load(); const mine = kept.find((x) => x.id === s.id);
       if (mine && same(mine.q, s.q)) { mine.lastRun = s.lastRun; store(kept); }
       render();
       say(`Query finished. ${totals().join('. ')}`);
+      if (gone.length) toast('info', `${listOf(gone)} ${gone.length > 1 ? 'are' : 'is'} not in the new results. ${goneSort && goneFilters.length ? 'Sort and filter' : goneSort ? 'Sort' : 'Filter'} cleared.`, { back: 'run' });
     }, 600);
     render();
     say('Running');
@@ -223,9 +263,8 @@
   function suggestName() {
     const q = S.q;
     const by = [...q.rows, ...q.cols.map((c) => c.f)].map((f) => field[f].label);
-    const list = (a) => (a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
-    const what = list(q.values.map((v) => E.valueShort(v).replace(/ \(.*\)$/, '')));
-    return what ? what + (by.length ? ' by ' + list(by) : '') : '';
+    const what = listOf(q.values.map((v) => E.valueShort(v).replace(/ \(.*\)$/, '')));
+    return what ? what + (by.length ? ' by ' + listOf(by) : '') : '';
   }
   function save() {
     if (['clean', 'running'].includes(status()) || (!S.id && isEmpty())) return;
@@ -260,8 +299,9 @@
     Object.assign(S, { id, name, saved: { q: clone(S.q), view: clone(S.view) } });
     title(name);
     $('h1').textContent = name;
+    S.demo = null;
     render();
-    say('Saved');
+    toast('success', 'Query saved.', { back: 'save' });
   }
 
   /* ---------- Dialogs ---------- */
@@ -396,11 +436,11 @@
         if (has) change((q) => (q[box] = q[box].filter((x) => (x.f || x) !== f)), `${field[f].label} removed from ${BOXES[box]}`);
         else add(box, f);
       });
-    });
+    }, undefined, { blocked: (box) => finish(() => refuse(box, f)) });
   }
 
   function openPicker(box) {
-    if (full(box)) return;
+    if (full(box)) return refuse(box);
     const shut = new Set(GROUPS.filter((g) => !open[g]));
     const list = (needle) => groupList(needle, (f) => `<button type="button" class="pick" data-pick="${f.id}"><span class="cut">${esc(f.label)}</span>${E.usedFields(S.q).includes(f.id) ? '<span class="dot"></span><span class="sr">, in use</span>' : ''}</button>`, (g) => !shut.has(g), 'data-pg');
     const el = openPop('add:' + box, {
@@ -705,7 +745,7 @@
     main.innerHTML = `<div><a class="crumb" href="#/queries">Saved Queries</a><h1>${esc(name)}</h1></div>
       <div class="workspace">
         <section class="panel fields" aria-labelledby="fh"><div class="fields-head"><h2 id="fh">Fields</h2><label class="search">${icon('search')}<input class="input" type="search" id="ffield" placeholder="Search fields" aria-label="Search fields"></label></div><div class="fields-body" id="fields"></div></section>
-        <section class="panel build" aria-label="Query"><div class="query" id="query"></div><div class="panel-foot" id="qfoot"></div></section>
+        <section class="panel build" aria-label="Query"><div class="query" id="query"></div><div class="toast" id="toast" role="group" aria-label="Message" hidden></div><div class="panel-foot" id="qfoot"></div></section>
         <section class="panel results" aria-label="Results"><div class="results-bar" id="rbar"><label class="search">${icon('search')}<input class="input" type="search" id="rfind"></label><button type="button" class="btn" id="rclear" data-k="rclear" hidden>Clear Filters</button></div><div class="results-body" id="rbody"></div><div class="panel-foot" id="rfoot"></div></section>
       </div>`;
     grid = null; shape = '';
@@ -724,15 +764,68 @@
     const row = f && $('#f-' + f);
     if (row) row.scrollIntoView({ block: 'center' });
   }
+
+  /* ---------- Demo Views: each one is also a link, #/demo/<id> ---------- */
+  const runNow = () => { S.res = E.run(S.q); S.ran = clone(S.q); };
+  const DEMOS = [
+    { id: 'by-year', label: 'Count by Stream and Year', from: 0 },
+    { id: 'nested', label: 'Nested Rows, Three Values', from: 1 },
+    { id: 'nested-years', label: 'Nested Rows, Two Values by Year', from: 2 },
+    { id: 'new', label: 'New Query' },
+    { id: 'filtered', label: 'Sorted and Filtered Results', from: 0, set: () => (S.view = { sort: { key: '2024|0', dir: 'desc' }, filters: { '2024|0': { op: 'min', a: 20 } } }) },
+    { id: 'not-run', label: 'Changes Not Run', from: 0, set: () => S.q.filters.push({ f: 'obs', in: ['C'] }) },
+    { id: 'replaced', label: 'Column Replaced', from: 0, then: () => add('cols', 'obs') },
+    { id: 'full', label: 'Rows Full', from: 1, set: () => { S.q.rows.push('method'); runNow(); }, then: () => refuse('rows', 'obs') },
+    { id: 'tables', label: 'Connected Tables', from: 0, then: () => openTables() },
+  ];
+  let after = null;
+  const goTo = (hash) => (location.hash === hash ? route() : (location.hash = hash));
+  /* Puts a stock query back the way it shipped. */
+  function restore(id) {
+    delete drafts[id];
+    const list = load(); const stock = SEEDS.find((x) => x.id === id); const i = list.findIndex((x) => x.id === id);
+    if (stock && i >= 0) { list[i] = clone(stock); store(list); }
+  }
+  function resetView() {
+    after = () => toastNow || toast('success', 'View reset.');
+    if (S.demo) return goTo('#/demo/' + S.demo);
+    restore(S.id);
+    route();
+  }
+  function resetAll() {
+    try { sessionStorage.removeItem(STORE); } catch (e) { /* storage is off */ }
+    Object.keys(drafts).forEach((k) => delete drafts[k]);
+    after = () => toast('success', 'Demo reset.');
+    goTo('#/queries/' + SEEDS[0].id);
+  }
+  function openDemo() {
+    const pick = (a, b) => DEMOS.slice(a, b).map((d) => ({ do: d.id, label: d.label }));
+    openMenu('demo', 'Demo Views', '', [{ head: 'Queries' }, ...pick(0, 4), '-', { head: 'States' }, ...pick(4), '-', { do: 'reset-view', label: 'Reset This View', off: !S }, { do: 'reset-all', label: 'Reset Everything' }], (what) => finish(() => {
+      if (what === 'reset-view') resetView(); else if (what === 'reset-all') resetAll(); else goTo('#/demo/' + what);
+    }), 'end', { cls: 'demo' });
+  }
+
   let first = true;
   function route() {
-    const [, page, id] = location.hash.split('/');
+    let [, page, id] = location.hash.split('/');
     if (!page) return location.replace('#/queries/' + SEEDS[0].id);
     closePop();
     if (grid) { grid.destroy(); grid = null; }
     if (S && S.timer) { clearTimeout(S.timer); S.timer = 0; }
-    pending = null; S = null;
+    pending = null; S = null; toastNow = null;
+    const demo = page === 'demo' && DEMOS.find((d) => d.id === id);
+    if (page === 'demo' && !demo) return location.replace('#/queries');
+    if (demo) {
+      const stock = demo.from === undefined ? null : SEEDS[demo.from];
+      page = 'queries'; id = stock ? stock.id : 'new';
+      if (stock) restore(id);
+      S = drafts[id] = newState(stock);
+      S.demo = demo.id;
+      if (demo.set) demo.set();
+      history.replaceState(null, '', '#/queries/' + id);
+    }
     if (page === 'dictionary') dictionaryPage(id);
+    else if (demo) queryPage();
     else if (id === 'new') { S = drafts.new = newState(null); queryPage(); }
     else if (id) {
       const saved = load().find((x) => x.id === id);
@@ -743,6 +836,9 @@
     $$('[data-nav]').forEach((a) => (a.dataset.nav === (page === 'dictionary' ? 'dictionary' : 'queries') ? a.setAttribute('aria-current', id && page === 'queries' ? 'true' : 'page') : a.removeAttribute('aria-current')));
     if (!first) { main.focus({ preventScroll: true }); if (page !== 'dictionary' || !id) scrollTo(0, 0); }
     first = false;
+    if (demo && demo.then) demo.then();
+    const done = after; after = null;
+    if (done && S) done();
   }
 
   /* ---------- Events ---------- */
@@ -751,6 +847,7 @@
     const hit = (s) => t.closest(s);
     let b;
     if (hit('[data-dead]')) return e.preventDefault();
+    if (hit('#demo')) return openDemo();
     if (hit('.skip')) { e.preventDefault(); return main.focus(); }
     if (!main.contains(t) || !S) return;
     if ((b = hit('[data-g]'))) { open[b.dataset.g] = !open[b.dataset.g]; drawFields(); return focusKey('data-g:' + b.dataset.g); }
@@ -759,6 +856,8 @@
     if ((b = hit('[data-add]'))) return openPicker(b.dataset.add);
     if ((b = hit('[data-x]'))) { const c = b.closest('.chip'); return remove(c.dataset.box, +c.dataset.i); }
     if ((b = hit('.chip'))) { if (b.dataset.i !== 'new' && $('[data-chip]', b)) openChip(b.dataset.box, +b.dataset.i); return; }
+    if (hit('[data-undo]')) return undo();
+    if (hit('[data-toast-close]')) return closeToast();
     if (hit('[data-tables]')) return openTables();
     if (hit('[data-run]')) return run();
     if (hit('[data-stop]')) return stop();
@@ -779,10 +878,11 @@
   });
 
   const dropAt = (box, y) => { const i = $$('.chip', box).findIndex((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; }); return i < 0 ? $$('.chip', box).length : i; };
-  const clearDrag = () => { $$('.drop.over').forEach((d) => d.classList.remove('over')); $$('.chip.before, .chip.after').forEach((c) => c.classList.remove('before', 'after')); };
+  const clearDrag = () => { $$('.drop.over').forEach((d) => d.classList.remove('over')); $$('.chip.before, .chip.after, .chip.leaving').forEach((c) => c.classList.remove('before', 'after', 'leaving')); };
   main.addEventListener('dragstart', (e) => {
     const c = e.target.closest('.chip'); const f = e.target.closest('.field');
     if (!c && !f) return;
+    hideToast();
     if (c) { const x = S.q[c.dataset.box][+c.dataset.i]; if (!x) return; drag = { f: x.f || x, box: c.dataset.box, i: +c.dataset.i }; c.classList.add('dragging'); } else drag = { f: f.dataset.f };
     e.dataTransfer.effectAllowed = 'copyMove';
     e.dataTransfer.setData('text/plain', field[drag.f].label);
@@ -790,17 +890,19 @@
   const onOver = (e) => {
     const d = e.target.closest('[data-drop]');
     clearDrag();
-    if (!d || !drag) return;
+    if (!drag) return;
+    drag.full = null;
+    if (!d) return;
     const box = d.dataset.drop;
-    if (full(box) && drag.box !== box && !inBox(box, drag.f)) return;
+    if (full(box) && drag.box !== box && !inBox(box, drag.f)) { drag.full = box; return; }
     e.preventDefault();
     d.classList.add('over');
-    if (box === 'cols') return;
+    if (box === 'cols') { const c = $('.chip', d); if (c && S.q.cols[0].f !== drag.f) c.classList.add('leaving'); return; }
     const chips = $$('.chip', d); const at = dropAt(d, e.clientY);
     if (chips[at]) chips[at].classList.add('before'); else if (chips.length) chips[chips.length - 1].classList.add('after');
   };
-  main.addEventListener('dragenter', onOver);
-  main.addEventListener('dragover', onOver);
+  document.addEventListener('dragenter', onOver);
+  document.addEventListener('dragover', onOver);
   main.addEventListener('drop', (e) => {
     const d = e.target.closest('[data-drop]');
     if (!d || !drag) return;
@@ -812,10 +914,9 @@
       if (at !== from.i) move(box, from.i, at - from.i);
       return;
     }
-    if (from.box && from.box !== 'filters' && box !== 'filters') S.q[from.box].splice(from.i, 1);
-    focusKey(add(box, from.f, at));
+    focusKey(add(box, from.f, at, from.box && from.box !== 'filters' ? from : undefined));
   });
-  main.addEventListener('dragend', () => { drag = null; clearDrag(); $$('.dragging').forEach((c) => c.classList.remove('dragging')); });
+  main.addEventListener('dragend', () => { if (drag && drag.full) refuse(drag.full, drag.f); drag = null; clearDrag(); $$('.dragging').forEach((c) => c.classList.remove('dragging')); });
 
   addEventListener('resize', () => { closePop(); fit(); });
   addEventListener('hashchange', route);

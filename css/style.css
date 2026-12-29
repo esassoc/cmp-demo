@@ -35,6 +35,7 @@ svg { display: block; flex: none; fill: currentColor; }
 .utility { display: flex; align-items: center; justify-content: space-between; min-height: 42px; padding: 0 24px; background: var(--tint); font-size: var(--fs-sm); line-height: 23px; }
 .utility div { display: flex; gap: 8px; align-items: center; }
 .utility ul { display: flex; gap: 16px; }
+.utility img { flex: none; }
 .utility a { color: var(--text-strong); }
 .brand { padding: 16px 24px; border-bottom: 1px solid var(--border); line-height: 19px; }
 .brand strong { display: block; font-size: 28px; line-height: 34px; }

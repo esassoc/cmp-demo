@@ -34,6 +34,9 @@
 
   /* ---------- State ---------- */
   const open = { header: true, location: true, redd: true, species: true, count: false, individual: false };
+  const LANES = [['species'], E.FACTS, ['header'], ['location']];
+  const START_TABLES = ['species', 'redd', 'header', 'location'];
+  let tablesOpen = true;
   const drafts = {};
   let S = null;
   let grid = null;
@@ -42,8 +45,9 @@
 
   function newState(saved) {
     const s = saved
-      ? { id: saved.id, name: saved.name, q: clone(saved.q), view: clone(saved.view), lastRun: saved.lastRun }
+      ? { id: saved.id, name: saved.name, q: clone(saved.q), view: clone(saved.view), lastRun: saved.lastRun, tables: saved.tables }
       : { id: null, name: null, q: { rows: [], cols: [], values: [], filters: [], joins: {} }, view: clone(VIEW), lastRun: null };
+    s.tables = (s.tables || START_TABLES).slice();
     Object.assign(s, { saved: saved ? { q: clone(s.q), view: clone(s.view) } : null, ran: null, res: null, search: '', closed: new Set(), timer: 0 });
     if (saved && s.q.values.length) { s.res = E.run(s.q); s.ran = clone(s.q); }
     return s;
@@ -170,8 +174,14 @@
   }
 
   /* ---------- Changing the query ---------- */
-  function change(fn, message) { hideToast(); fn(S.q); pruneJoins(); render(); if (message) say(message); }
-  function pruneJoins() { const ids = E.connections(S.q).map((c) => c.id); Object.keys(S.q.joins).forEach((k) => ids.includes(k) || delete S.q.joins[k]); }
+  function change(fn, message) { hideToast(); fn(S.q); syncTables(); render(); if (message) say(message); }
+  /* A table the query needs is always on the canvas, and a join goes when either of its tables does. */
+  function syncTables() {
+    const need = new Set([...S.tables, ...E.usedFields(S.q).map((f) => field[f].table), ...E.connections(S.q).flatMap((c) => [c.from, c.to])]);
+    S.tables = LANES.flat().filter((t) => need.has(t));
+    const ids = E.joins(S.tables).map((c) => c.id);
+    Object.keys(S.q.joins).forEach((k) => ids.includes(k) || delete S.q.joins[k]);
+  }
   const full = (box) => box !== 'cols' && box !== 'filters' && S.q[box].length >= LIMIT[box];
   const inBox = (box, f) => S.q[box].some((x) => (x.f || x) === f);
   const chipKey = (box, i) => `chip:${box}:${i}`;
@@ -221,13 +231,13 @@
   const dirWords = (f) => (['year', 'date'].includes(field[f].type) ? ['Oldest First', 'Newest First'] : field[f].type === 'num' ? ['Smallest First', 'Largest First'] : ['A to Z', 'Z to A']);
 
   function filterText(x) {
-    const f = field[x.f]; const name = f.filterLabel || f.label; const unit = f.unit ? ' ' + f.unit : '';
+    const f = field[x.f]; const name = f.label; const unit = f.unit ? ' ' + f.unit : '';
     if (x.in) {
       const l = x.in.map((v) => E.display(x.f, v));
-      return `${name} is ${l.length < 3 ? l.join(' or ') : `${l[0]} or ${l.length - 1} others`}`;
+      return `${name}: ${l.length < 3 ? l.join(' or ') : `${l[0]} or ${l.length - 1} others`}`;
     }
-    if (x.op === 'between') return x.a === x.b ? `${name} is ${E.display(x.f, x.a)}` : `${name} is ${E.display(x.f, x.a)} to ${E.display(x.f, x.b)}`;
-    return `${name} is ${{ min: 'at least ', max: 'at most ', eq: '' }[x.op]}${x.a}${unit}`;
+    if (x.op === 'between') return x.a === x.b ? `${name}: ${E.display(x.f, x.a)}` : `${name}: ${E.display(x.f, x.a)} to ${E.display(x.f, x.b)}`;
+    return `${name}: ${{ min: 'at least ', max: 'at most ', eq: '' }[x.op]}${x.a}${unit}`;
   }
 
   /* ---------- Run and save ---------- */
@@ -287,7 +297,7 @@
   }
   function write(id, name) {
     const list = load();
-    const rec = { id, name, q: clone(S.q), view: clone(S.view), lastRun: S.lastRun };
+    const rec = { id, name, q: clone(S.q), view: clone(S.view), lastRun: S.lastRun, tables: S.tables.slice() };
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) list.push(rec); else list[i] = rec;
     store(list);
@@ -317,50 +327,60 @@
     return d;
   }
 
-  function openTables() {
-    const links = E.connections(S.q);
-    const joins = clone(S.q.joins);
-    let on = (links.find((l) => l.to === 'header') || links[0]).id;
-    const facts = [...new Set(links.filter((l) => TABLES[l.from].fact).map((l) => l.from))];
-    const name = (l) => `${TABLES[l.from].label} to ${TABLES[l.to].label}`;
-    const node = (t) => `<span class="node">${icon('table')}${TABLES[t].label}</span>`;
-    const link = (id) => { const l = links.find((x) => x.id === id); return l ? `<button type="button" class="link" data-link="${id}" aria-pressed="${id === on}" aria-label="${name(l)}, ${l.key}"><span>${l.key}</span></button>` : ''; };
-    const chain = (t, i) => {
-      const sp = links.some((l) => l.id === t + '-species');
-      const loc = i === 0 && links.some((l) => l.id === 'header-location');
-      return `<div class="chain">${sp ? node('species') + link(t + '-species') : ''}${node(t)}${link(t + '-header')}${node('header')}${loc ? link('header-location') + node('location') : ''}</div>`;
-    };
-    const words = (l) => {
-      if (l.to === 'header') return ['Include all survey visits', `Include only survey visits with ${TABLES[l.from].many}`];
-      if (l.to === 'location') return ['Include all survey visits', 'Include only survey visits with a location'];
-      return [`Include all ${TABLES[l.from].many}`, `Include only ${TABLES[l.from].many} with a species`];
-    };
-    const body = () => {
-      const l = links.find((x) => x.id === on); const w = words(l); const only = joins[on] === 'only';
-      return `<div class="diagram" role="group" aria-label="Connections" tabindex="-1">${facts.length ? facts.map(chain).join('') : `<div class="chain">${node('header')}${link('header-location')}${node('location')}</div>`}</div>
-        <fieldset class="join"><legend><strong>${name(l)}</strong><small>Matched on ${l.key}</small></legend>
-        <label class="choice"><input type="radio" name="join" value="all"${only ? '' : ' checked'}><span>${w[0]}</span></label>
-        <label class="choice"><input type="radio" name="join" value="only"${only ? ' checked' : ''}><span>${w[1]}</span></label></fieldset>`;
-    };
-    const d = openDialog('', 'Connected Tables', body(), 'Apply', 'tables', true);
-    const clean = (j) => Object.fromEntries(Object.entries(j).filter(([, v]) => v === 'only').sort());
-    const dirty = () => !same(clean(joins), clean(S.q.joins));
-    d.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-link]');
-      if (!b) return;
-      on = b.dataset.link;
-      $('.m-body', d).innerHTML = body();
-      $(`[data-link="${on}"]`, d).focus();
+  /* ---------- Tables on the canvas ---------- */
+  const showCanvas = () => { if (!tablesOpen) { tablesOpen = true; render(); } };
+  function addTable(t) {
+    showCanvas();
+    change(() => S.tables.push(t), `${TABLES[t].label} added`);
+    focusKey('card:' + t);
+    toCard(t);
+  }
+  /* Survey Visits joins everything else, and species are read through redds, so those stay. */
+  const canRemove = (t) => t !== 'header' && !(t === 'redd' && S.tables.includes('species'));
+  function removeTable(t) {
+    const before = clone(S.q); const mine = (x) => field[x.f || x].table === t;
+    const n = new Set(E.usedFields(S.q).filter(mine)).size;
+    change((q) => {
+      S.tables = S.tables.filter((x) => x !== t);
+      Object.keys(BOXES).forEach((b) => (q[b] = q[b].filter((x) => !mine(x))));
+    }, `${TABLES[t].label} removed`);
+    focusKey('add-table');
+    if (n) toast('info', `${TABLES[t].label} removed, with ${n} ${n > 1 ? 'fields' : 'field'} from the query.`, { undo: before, back: 'card:' + t });
+  }
+  const spare = () => GROUPS.filter((t) => !S.tables.includes(t));
+  function openAddTable() {
+    if (spare().length) openMenu('add-table', 'Add Table', '', spare().map((t) => ({ do: t, icon: 'table', label: TABLES[t].label })), (t) => finish(() => addTable(t), 'card:' + t), 'end');
+  }
+  function toCard(t) {
+    const box = $('#canvas'); const c = $(`.card[data-table=${t}]`);
+    if (box && c) box.scrollTo({ top: c.offsetTop - 20, left: c.offsetLeft - (box.clientWidth - c.offsetWidth) / 2 });
+  }
+
+  const joinName = (l) => `${TABLES[l.from].label} to ${TABLES[l.to].label}`;
+  function joinWords(l) {
+    if (l.to === 'header') return ['Include all survey visits', `Include only survey visits with ${TABLES[l.from].many}`];
+    if (l.to === 'location') return ['Include all survey visits', 'Include only survey visits with a location'];
+    return [`Include all ${TABLES[l.from].many}`, `Include only ${TABLES[l.from].many} with a species`];
+  }
+  function openJoin(id) {
+    showCanvas();
+    const l = E.joins(S.tables).find((x) => x.id === id);
+    if (!l) return;
+    const w = joinWords(l); const only = S.q.joins[id] === 'only';
+    const light = (on) => $$(`[data-join="${id}"]`).forEach((x) => x.classList.toggle('on', on));
+    const el = openPop('join:' + id, {
+      cls: 'wide', label: joinName(l) + ' join',
+      html: `<fieldset><legend>${joinName(l)}</legend><p class="muted">Matched on ${l.key}</p>${w.map((t, i) => `<label class="choice"><input type="radio" name="join" value="${i ? 'only' : 'all'}"${only === !!i ? ' checked' : ''}><span>${t}</span></label>`).join('')}</fieldset><div class="actions"><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn fill" data-apply>Apply</button></div>`,
+      onClose: () => light(false),
     });
-    d.addEventListener('change', (e) => {
-      joins[on] = e.target.value;
-      $('#dlg-ok', d).setAttribute('aria-disabled', String(!dirty()));
-    });
-    d.addEventListener('submit', (e) => {
-      if (!dirty()) return e.preventDefault();
-      change((q) => (q.joins = clean(joins)), 'Connected tables changed');
-    });
-    $(`[data-link="${on}"]`, d).focus();
+    if (!el) return;
+    light(true);
+    const apply = () => {
+      const now = $('input:checked', el).value === 'only';
+      finish(() => { if (now !== only) change((q) => { if (now) q.joins[id] = 'only'; else delete q.joins[id]; }, 'Join changed'); });
+    };
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); apply(); } });
+    el.addEventListener('click', (e) => { if (e.target.closest('[data-cancel]')) closePop(); if (e.target.closest('[data-apply]')) apply(); });
   }
 
   /* ---------- Filters on fields ---------- */
@@ -555,25 +575,62 @@
     }).join('');
     return out || '<p class="none muted">No fields match</p>';
   }
-  function drawFields() {
-    const used = new Set(E.usedFields(S.q));
-    $('#fields').innerHTML = groupList($('#ffield').value, (f) => `<div class="field" draggable="true" data-f="${f.id}">${icon('grip')}<span class="cut">${esc(f.label)}</span>${used.has(f.id) ? '<span class="dot"></span><span class="sr">In use</span>' : ''}<span class="icons"><button type="button" class="icon info" data-info="${f.id}" data-k="info:${f.id}" aria-label="About ${esc(f.label)}">${icon('info')}</button><button type="button" class="icon" data-plus="${f.id}" data-k="plus:${f.id}" aria-haspopup="menu" aria-label="Add ${esc(f.label)}">${icon('plus', 14)}</button></span></div>`, (g) => open[g], 'data-g');
+  function marked(label, n) {
+    const i = n ? label.toLowerCase().indexOf(n) : -1;
+    return i < 0 ? esc(label) : `${esc(label.slice(0, i))}<mark>${esc(label.slice(i, i + n.length))}</mark>${esc(label.slice(i + n.length))}`;
   }
-  function chip(box, i, label, caret, extra) {
-    return `<li class="chip ${extra || ''}" draggable="true" data-box="${box}" data-i="${i}">${icon('grip')}<span class="cut grow" title="${esc(label)}">${esc(label)}</span>${caret ? `<button type="button" class="icon" data-chip data-k="${chipKey(box, i)}" aria-haspopup="${box === 'filters' ? 'dialog' : 'menu'}" aria-label="Options for ${esc(label)}">${icon('caretDown', 18)}</button>` : ''}<button type="button" class="icon" data-x data-k="x:${box}:${i}" aria-label="Remove ${esc(label)}">${icon('close', 18)}</button></li>`;
+  function drawTables() {
+    const used = new Set(E.usedFields(S.q)); const n = $('#ffield').value.trim().toLowerCase();
+    $('#tables').classList.toggle('shut', !tablesOpen);
+    $('[data-shut]').setAttribute('aria-expanded', String(tablesOpen));
+    $('[data-add-table]').setAttribute('aria-disabled', String(!spare().length));
+    const row = (f) => `<li><div class="field" draggable="true" data-f="${f.id}">${icon('grip')}<span class="cut">${marked(f.label, n)}</span>${used.has(f.id) ? '<span class="dot"></span><span class="sr">In use</span>' : ''}<span class="icons"><button type="button" class="icon info" data-info="${f.id}" data-k="info:${f.id}" aria-label="About ${esc(f.label)}">${icon('info')}</button><button type="button" class="icon" data-plus="${f.id}" data-k="plus:${f.id}" aria-haspopup="menu" aria-label="Add ${esc(f.label)}">${icon('plus', 14)}</button></span></div></li>`;
+    const card = (t) => {
+      const list = FIELDS.filter((f) => f.table === t); const lead = TABLES[t].fact && list[0].type === 'id' ? 1 : 0;
+      const ids = Object.entries(TABLES[t].ids).map(([k, kind]) => `<li class="idrow" data-id="${k}">${icon(kind)}<span class="cut">${marked(k, n)}</span></li>`);
+      return `<section class="card" data-table="${t}" aria-labelledby="t-${t}"><div class="card-head" tabindex="-1" data-k="card:${t}">${icon('table')}<h3 id="t-${t}" class="grow cut">${marked(TABLES[t].label, n)}</h3>${canRemove(t) ? `<button type="button" class="icon" data-drop-table="${t}" data-k="drop:${t}" aria-label="Remove ${TABLES[t].label}">${icon('close', 18)}</button>` : ''}</div><ul>${[...list.slice(0, lead).map(row), ...ids, ...list.slice(lead).map(row)].join('')}</ul></section>`;
+    };
+    const lanes = LANES.map((l) => l.filter((t) => S.tables.includes(t))).filter((l) => l.length);
+    $('#canvas').innerHTML = `<div class="board"><svg class="lines" aria-hidden="true" focusable="false"></svg><div class="lanes">${lanes.map((l) => `<div class="lane">${l.map(card).join('')}</div>`).join('')}</div><ul class="joins" aria-label="Joins">${E.joins(S.tables).map((l) => {
+      const only = S.q.joins[l.id] === 'only';
+      return `<li><button type="button" class="join${only ? ' only' : ''}" data-join="${l.id}" data-k="join:${l.id}" aria-haspopup="dialog" aria-label="${l.key}, ${joinName(l)}, ${joinWords(l)[only ? 1 : 0].toLowerCase()}" title="${joinWords(l)[only ? 1 : 0]}">${only ? icon('filter', 14) : ''}${marked(l.key, n)}</button></li>`;
+    }).join('')}</ul></div>`;
+    const out = n ? spare().filter((t) => TABLES[t].label.toLowerCase().includes(n) || FIELDS.some((f) => f.table === t && f.label.toLowerCase().includes(n))) : [];
+    $('#fhint').innerHTML = out.length ? `<span>Also in</span>${out.map((t) => `<button type="button" class="linkbtn" data-hint="${t}">${icon('plus', 14)}${TABLES[t].label}</button>`).join('')}` : n && !$('#canvas mark') ? '<span class="muted">No fields match</span>' : '';
+    drawLines();
+  }
+  /* Joins run from ID row to ID row. The first table in a lane gets its label mid-line, the ones under it get theirs beside their own row. */
+  function drawLines() {
+    const board = $('.board');
+    if (!board || !tablesOpen) return;
+    const o = board.getBoundingClientRect(); const ends = new Map(); let lines = '';
+    const at = (t, key) => { const c = $(`.card[data-table=${t}]`); const r = $(`[data-id="${key}"]`, c).getBoundingClientRect(); const b = c.getBoundingClientRect(); return { l: b.left - o.left, r: b.right - o.left, y: Math.round(r.top + r.height / 2 - o.top) + 0.5 }; };
+    E.joins(S.tables).forEach((l) => {
+      const many = at(l.from, l.key); const one = at(l.to, l.key);
+      const right = one.l > many.l; const [x1, x2] = right ? [many.r, one.l] : [many.l, one.r];
+      const mid = Math.round((x1 + x2) / 2) + 0.5; const d = `M${x1} ${many.y}H${mid}V${one.y}H${x2}`;
+      lines += `<path class="hit" data-join="${l.id}" d="${d}"/><path class="line" data-join="${l.id}" d="${d}"/>`;
+      const end = (x, y, sign, toRight) => ends.set(x + '|' + y, `<text x="${x + (toRight ? 6 : -6)}" y="${y - 6}" text-anchor="${toRight ? 'start' : 'end'}"${sign === '∞' ? ' class="many"' : ''}>${sign}</text>`);
+      end(x1, many.y, '∞', right); end(x2, one.y, '1', !right);
+      const under = TABLES[l.from].fact && S.tables.filter((t) => TABLES[t].fact).indexOf(l.from) > 0;
+      const b = $(`.join[data-join="${l.id}"]`);
+      b.style.left = mid + 'px'; b.style.top = (under ? many.y : (many.y + one.y) / 2) + 'px';
+    });
+    $('.lines').innerHTML = lines + [...ends.values()].join('');
+  }
+  function chip(box, i, f, label, caret, extra) {
+    return `<li class="chip ${extra || ''}" draggable="true" data-box="${box}" data-i="${i}">${icon('grip')}<span class="name grow"><span class="cut" title="${esc(label)}">${esc(label)}</span><small class="cut">${TABLES[field[f].table].label}</small></span>${caret ? `<button type="button" class="icon" data-chip data-k="${chipKey(box, i)}" aria-haspopup="${box === 'filters' ? 'dialog' : 'menu'}" aria-label="Options for ${esc(label)}">${icon('caretDown', 18)}</button>` : ''}<button type="button" class="icon" data-x data-k="x:${box}:${i}" aria-label="Remove ${esc(label)}">${icon('close', 18)}</button></li>`;
   }
   function drawQuery() {
     const q = S.q;
     const chips = {
-      rows: q.rows.map((f, i) => chip('rows', i, field[f].label, q.rows.length > 1)),
-      cols: q.cols.map((c, i) => chip('cols', i, `${field[c.f].label}, ${dirWords(c.f)[c.dir === 'desc' ? 1 : 0]}`, true)),
-      values: q.values.map((v, i) => chip('values', i, E.valueLabel(v), E.aggsFor(field[v.f]).length > 1 || q.values.length > 1)),
-      filters: q.filters.map((x, i) => chip('filters', i, filterText(x), true)),
+      rows: q.rows.map((f, i) => chip('rows', i, f, field[f].label, q.rows.length > 1)),
+      cols: q.cols.map((c, i) => chip('cols', i, c.f, `${field[c.f].label}, ${dirWords(c.f)[c.dir === 'desc' ? 1 : 0]}`, true)),
+      values: q.values.map((v, i) => chip('values', i, v.f, E.valueLabel(v), E.aggsFor(field[v.f]).length > 1 || q.values.length > 1)),
+      filters: q.filters.map((x, i) => chip('filters', i, x.f, filterText(x), true)),
     };
-    if (pending) chips.filters.splice(pending.at, 0, chip('filters', 'new', `${field[pending.f].filterLabel || field[pending.f].label} is`, true, 'open'));
-    const links = E.connections(q);
-    $('#query').innerHTML = Object.keys(BOXES).map((b) => `<section aria-labelledby="b-${b}"><div class="box-head">${icon(GLYPH[b])}<h2 id="b-${b}">${BOXES[b]}</h2><button type="button" class="add" data-add="${b}" data-k="add:${b}" aria-haspopup="dialog" aria-label="Add to ${BOXES[b]}"${full(b) ? ' aria-disabled="true"' : ''}>${icon('plus', 14)}Add</button></div><ul class="drop" data-drop="${b}">${chips[b].join('') || '<li class="drop-empty">Drop a field here</li>'}</ul></section>`).join('') +
-      (links.length ? `<section class="tables" aria-labelledby="b-t"><div><h2 id="b-t">Connected Tables</h2><button type="button" data-tables data-k="tables" aria-label="Change connected tables">Change</button></div><ul>${links.map((l) => `<li>${icon('table', 14)}<span>${TABLES[l.from].label} to ${TABLES[l.to].label}</span><span>${l.key}</span></li>`).join('')}</ul></section>` : '');
+    if (pending) chips.filters.splice(pending.at, 0, chip('filters', 'new', pending.f, field[pending.f].label, true, 'open'));
+    $('#query').innerHTML = Object.keys(BOXES).map((b) => `<section aria-labelledby="b-${b}"><div class="box-head">${icon(GLYPH[b])}<h2 id="b-${b}">${BOXES[b]}</h2><button type="button" class="add" data-add="${b}" data-k="add:${b}" aria-haspopup="dialog" aria-label="Add to ${BOXES[b]}"${full(b) ? ' aria-disabled="true"' : ''}>${icon('plus', 14)}Add</button></div><ul class="drop" data-drop="${b}">${chips[b].join('') || '<li class="drop-empty">Drop a field here</li>'}</ul></section>`).join('');
   }
   function drawFoot() {
     const st = status();
@@ -731,9 +788,9 @@
   function render() {
     if (!S || !$('#query')) return;
     const a = document.activeElement; const k = a && a.dataset ? a.dataset.k : null;
-    const top = $('#query').scrollTop; const ftop = $('#fields').scrollTop;
-    drawFields(); drawQuery(); drawFoot(); drawResults();
-    $('#query').scrollTop = top; $('#fields').scrollTop = ftop;
+    const top = $('#query').scrollTop; const c = $('#canvas'); const ctop = c.scrollTop; const cleft = c.scrollLeft;
+    syncTables(); drawTables(); drawQuery(); drawFoot(); drawResults();
+    $('#query').scrollTop = top; c.scrollTop = ctop; c.scrollLeft = cleft;
     if (k && !document.contains(a)) focusKey(k);
   }
 
@@ -744,12 +801,16 @@
     title(name);
     main.innerHTML = `<div><a class="crumb" href="#/queries">Saved Queries</a><h1>${esc(name)}</h1></div>
       <div class="workspace">
-        <section class="panel fields" aria-labelledby="fh"><div class="fields-head"><h2 id="fh">Fields</h2><label class="search">${icon('search')}<input class="input" type="search" id="ffield" placeholder="Search fields" aria-label="Search fields"></label></div><div class="fields-body" id="fields"></div></section>
+        <section class="panel tables" id="tables" aria-labelledby="fh"><div class="tables-bar"><h2 id="fh"><button type="button" data-shut data-k="shut" aria-controls="canvas">Tables${icon('caretDown', 18)}</button></h2><label class="search">${icon('search')}<input class="input" type="search" id="ffield" placeholder="Search fields" aria-label="Search fields"></label><div class="hint" id="fhint" aria-live="polite"></div><button type="button" class="btn" data-add-table data-k="add-table" aria-haspopup="menu">Add Table</button></div><div class="canvas" id="canvas"></div></section>
         <section class="panel build" aria-label="Query"><div class="query" id="query"></div><div class="toast" id="toast" role="group" aria-label="Message" hidden></div><div class="panel-foot" id="qfoot"></div></section>
         <section class="panel results" aria-label="Results"><div class="results-bar" id="rbar"><label class="search">${icon('search')}<input class="input" type="search" id="rfind"></label><button type="button" class="btn" id="rclear" data-k="rclear" hidden>Clear Filters</button></div><div class="results-body" id="rbody"></div><div class="panel-foot" id="rfoot"></div></section>
       </div>`;
     grid = null; shape = '';
-    $('#ffield').addEventListener('input', drawFields);
+    $('#ffield').addEventListener('input', () => {
+      const box = $('#canvas'); drawTables();
+      const m = $('mark', box);
+      if (m) { const r = m.getBoundingClientRect(); const b = box.getBoundingClientRect(); if (r.left < b.left || r.right > b.right || r.top < b.top || r.bottom > b.bottom) box.scrollBy(r.left - b.left - b.width / 2, r.top - b.top - b.height / 2); }
+    });
     $('#rfind').addEventListener('input', (e) => { S.search = e.target.value; drawResults(); clearTimeout(S.sayT); S.sayT = setTimeout(() => say(totals()[0] || ''), 600); });
     render();
   }
@@ -776,12 +837,14 @@
     { id: 'not-run', label: 'Changes Not Run', from: 0, set: () => S.q.filters.push({ f: 'obs', in: ['C'] }) },
     { id: 'replaced', label: 'Column Replaced', from: 0, then: () => add('cols', 'obs') },
     { id: 'full', label: 'Rows Full', from: 1, set: () => { S.q.rows.push('method'); runNow(); }, then: () => refuse('rows', 'obs') },
-    { id: 'tables', label: 'Connected Tables', from: 0, then: () => openTables() },
+    { id: 'tables', label: 'Join Between Tables', from: 0, then: () => openJoin('redd-header') },
+    { id: 'added', label: 'Table Added', from: 0, then: () => addTable('count') },
   ];
   let after = null;
   const goTo = (hash) => (location.hash === hash ? route() : (location.hash = hash));
   /* Puts a stock query back the way it shipped. */
   function restore(id) {
+    tablesOpen = true;
     delete drafts[id];
     const list = load(); const stock = SEEDS.find((x) => x.id === id); const i = list.findIndex((x) => x.id === id);
     if (stock && i >= 0) { list[i] = clone(stock); store(list); }
@@ -816,6 +879,7 @@
     const demo = page === 'demo' && DEMOS.find((d) => d.id === id);
     if (page === 'demo' && !demo) return location.replace('#/queries');
     if (demo) {
+      tablesOpen = true;
       const stock = demo.from === undefined ? null : SEEDS[demo.from];
       page = 'queries'; id = stock ? stock.id : 'new';
       if (stock) restore(id);
@@ -850,7 +914,11 @@
     if (hit('#demo')) return openDemo();
     if (hit('.skip')) { e.preventDefault(); return main.focus(); }
     if (!main.contains(t) || !S) return;
-    if ((b = hit('[data-g]'))) { open[b.dataset.g] = !open[b.dataset.g]; drawFields(); return focusKey('data-g:' + b.dataset.g); }
+    if (hit('[data-shut]')) { tablesOpen = !tablesOpen; return drawTables(); }
+    if (hit('[data-add-table]')) return openAddTable();
+    if ((b = hit('[data-hint]'))) return addTable(b.dataset.hint);
+    if ((b = hit('[data-drop-table]'))) return removeTable(b.dataset.dropTable);
+    if ((b = hit('[data-join]'))) return openJoin(b.dataset.join);
     if ((b = hit('[data-info]'))) return openDefinition(b.dataset.info);
     if ((b = hit('[data-plus]'))) return openFieldMenu(b.dataset.plus);
     if ((b = hit('[data-add]'))) return openPicker(b.dataset.add);
@@ -858,7 +926,6 @@
     if ((b = hit('.chip'))) { if (b.dataset.i !== 'new' && $('[data-chip]', b)) openChip(b.dataset.box, +b.dataset.i); return; }
     if (hit('[data-undo]')) return undo();
     if (hit('[data-toast-close]')) return closeToast();
-    if (hit('[data-tables]')) return openTables();
     if (hit('[data-run]')) return run();
     if (hit('[data-stop]')) return stop();
     if (hit('[data-save]')) return save();
@@ -918,7 +985,7 @@
   });
   main.addEventListener('dragend', () => { if (drag && drag.full) refuse(drag.full, drag.f); drag = null; clearDrag(); $$('.dragging').forEach((c) => c.classList.remove('dragging')); });
 
-  addEventListener('resize', () => { closePop(); fit(); });
+  addEventListener('resize', () => { closePop(); drawLines(); fit(); });
   addEventListener('hashchange', route);
   document.fonts.load("700 16px 'Public Sans'").finally(route);
 })();

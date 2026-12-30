@@ -82,6 +82,17 @@
     return out;
   }
 
+  /* Every join the database defines between a set of tables. */
+  function joins(tables) {
+    const has = (t) => tables.includes(t);
+    const facts = FACTS.filter(has);
+    return [
+      ...(has('header') ? facts.map((t) => ({ id: t + '-header', from: t, to: 'header', key: 'HeaderID' })) : []),
+      ...(has('header') && has('location') ? [{ id: 'header-location', from: 'header', to: 'location', key: 'LocationID' }] : []),
+      ...(has('species') ? facts.map((t) => ({ id: t + '-species', from: t, to: 'species', key: 'TaxonID' })) : []),
+    ];
+  }
+
   function run(q) {
     const facts = usedFacts(q);
     const dims = [...q.rows, ...q.cols.map((c) => c.f)];
@@ -265,5 +276,5 @@
     return only ? 'No survey visits with ' + TABLES[only.from].many + at : at ? 'Not surveyed' + at : 'No survey visits';
   }
 
-  window.Engine = { run, rows, columns, summarize, format, emptyReason, display, distinct, connections, usedFields, aggsFor, AGGS, valueLabel, valueHeader, valueShort, fmtDate, TOTAL, UNKNOWN, FACTS };
+  window.Engine = { run, rows, columns, summarize, format, emptyReason, display, distinct, connections, joins, usedFields, aggsFor, AGGS, valueLabel, valueHeader, valueShort, fmtDate, TOTAL, UNKNOWN, FACTS };
 })();

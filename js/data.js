@@ -2,13 +2,14 @@
 (function () {
   'use strict';
 
+  /* ids: the table's own ID (key) and IDs that point to another table (link). */
   const TABLES = {
-    header: { label: 'Survey Visits', db: 'Header', many: 'survey visits', key: 'HeaderID' },
-    location: { label: 'Locations', db: 'luLocation', many: 'locations', key: 'LocationID' },
-    redd: { label: 'Redds', db: 'Redd', many: 'redds', fact: true },
-    species: { label: 'Species', db: 'luSpecies', many: 'species', key: 'TaxonID' },
-    count: { label: 'Counts', db: 'Count', many: 'counts', fact: true },
-    individual: { label: 'Individual Fish', db: 'Individual', many: 'individual fish', fact: true },
+    header: { label: 'Survey Visits', db: 'Header', many: 'survey visits', ids: { HeaderID: 'key', LocationID: 'link' } },
+    location: { label: 'Locations', db: 'luLocation', many: 'locations', ids: { LocationID: 'key' } },
+    redd: { label: 'Redds', db: 'Redd', many: 'redds', fact: true, ids: { HeaderID: 'link', TaxonID: 'link' } },
+    species: { label: 'Species', db: 'luSpecies', many: 'species', ids: { TaxonID: 'key' } },
+    count: { label: 'Counts', db: 'Count', many: 'counts', fact: true, ids: { HeaderID: 'link', TaxonID: 'link' } },
+    individual: { label: 'Individual Fish', db: 'Individual', many: 'individual fish', fact: true, ids: { HeaderID: 'link', TaxonID: 'link' } },
   };
 
   /* type: id | text | year | date | num.  codes: stored code to its label. */
@@ -31,7 +32,7 @@
     { id: 'plen', table: 'redd', label: 'Pot Length', plural: 'Pot Lengths', db: 'PotLength', type: 'num', unit: 'm', digits: 2, format: 'Decimal number', units: 'Recorded with each redd (MeasUnits)', desc: 'Pot length of the fish redd.' },
     { id: 'pwid', table: 'redd', label: 'Pot Width', plural: 'Pot Widths', db: 'PotWidth', type: 'num', unit: 'm', digits: 2, format: 'Decimal number', units: 'Recorded with each redd (MeasUnits)', desc: 'Pot width of the fish redd.' },
 
-    { id: 'common', table: 'species', label: 'Common Name', filterLabel: 'Species', plural: 'Species', db: 'CommonName', type: 'text', format: 'Text', desc: 'Common name for the species.' },
+    { id: 'common', table: 'species', label: 'Common Name', plural: 'Species', db: 'CommonName', type: 'text', format: 'Text', desc: 'Common name for the species.' },
     { id: 'sci', table: 'species', label: 'Scientific Name', plural: 'Scientific Names', db: 'Scientific', type: 'text', format: 'Text', desc: 'Scientific name for the species.' },
 
     { id: 'fish', table: 'count', label: 'Fish Counted', plural: 'Fish Counted', db: 'Count', type: 'num', digits: 0, sum: true, format: 'Whole number', desc: 'Actual or estimated number of individuals counted.' },
